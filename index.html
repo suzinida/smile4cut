@@ -5,6 +5,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>스마일네컷</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="스마일네컷">
 <meta name="claude:search" content="학교 행사 부스용 셀프 네컷 사진 앱. 1컷부터 8컷까지 모양과 단색 프레임 색을 고르고, 카운트다운에 맞춰 찍은 뒤 마음에 드는 컷을 골라 이모티콘 스티커를 붙여 꾸밀 수 있다. 흰 바탕에 검은 버튼의 깔끔한 포토부스 앱 화면.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap">
@@ -166,6 +174,20 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
 .stat span{color:var(--sub);font-size:16px}
 #toast{position:fixed;bottom:5vmin;left:50%;transform:translateX(-50%);background:rgba(17,17,17,.92);color:#fff;padding:14px 26px;border-radius:999px;font-size:18px;display:none;z-index:80;max-width:90vw}
 #badge{position:fixed;bottom:12px;left:12px;background:#111;color:#fff;font-size:12px;padding:6px 12px;border-radius:999px;z-index:40;opacity:.75;display:none}
+/* 프레임 더보기 (드라이브 테마 갤러리) */
+.sw.more{background:#fff;border-style:dashed;border-color:#b5b5bb;color:#111;font-weight:800}
+.panel.gallery{width:min(860px,92vw);max-height:88vh}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:2vmin;overflow:auto;min-height:140px;padding:6px}
+.tcard{display:flex;flex-direction:column;gap:8px;align-items:center;cursor:pointer}
+.tcard .ti{width:100%;aspect-ratio:3/4;border-radius:14px;border:2px solid var(--line);background:var(--card) center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:30px}
+.tcard.sel .ti{box-shadow:0 0 0 3px #fff,0 0 0 6px #111}
+.tcard.loading{opacity:.45;pointer-events:none}
+.tcard span{font-size:14px;font-weight:700;color:var(--sub);word-break:keep-all}
+.tmsg{grid-column:1/-1;color:var(--sub);padding:5vmin 0;font-size:17px;line-height:1.6}
+/* 전체화면 버튼 (대기 화면 왼쪽 위) */
+#fsBtn{position:fixed;top:14px;left:14px;z-index:45;background:rgba(255,255,255,.9);border:2px solid var(--line);border-radius:999px;padding:10px 16px;font:inherit;font-size:15px;font-weight:700;color:#111;display:none;align-items:center;gap:8px;cursor:pointer}
+#fsBtn svg{width:20px;height:20px}
+#fsBtn.on{display:flex}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -178,6 +200,8 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
   <symbol id="i-cam" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3.5 8.5h3.5l2-3h6l2 3h3.5v11h-17z"/><circle cx="12" cy="13.5" r="3.6"/></g></symbol>
   <symbol id="i-tap" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.6 1.6 0 0 1 3.2 0V10M12.2 10V9a1.6 1.6 0 0 1 3.2 0v1.5M15.4 10.5a1.6 1.6 0 0 1 3.2 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-4.9-2.6L4.5 15.6a1.6 1.6 0 0 1 2.6-1.8L9 15.5"/></g></symbol>
   <symbol id="i-pick" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h14v14M6 16l3.5-3.5 2.5 2.5 1.5-1.5L17 17"/></g></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <!-- ① 대기 -->
@@ -220,6 +244,7 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
         <button class="opt" id="optTimer"><svg><use href="#i-timer"/></svg><span id="optTimerT"></span></button>
         <button class="opt" id="optMode"><svg><use id="optModeIco" href="#i-cam"/></svg><span id="optModeT"></span></button>
         <button class="opt" id="optPick"><svg><use href="#i-pick"/></svg><span id="optPickT"></span></button>
+        <button class="opt" id="optDate"><svg><use href="#i-cal"/></svg><span id="optDateT"></span></button>
       </div>
       <button class="btn big" id="goShoot">촬영하기</button>
     </div>
@@ -328,9 +353,21 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
     </div>
     <button class="btn ghost small" id="swapCam">카메라 전환 (지금: <span id="camLabel">전면</span>)</button>
     <button class="btn ghost small" id="reloadCfg">설정 다시 불러오기</button>
+    <button class="btn ghost small" id="fsToggle">전체화면 켜기/끄기</button>
     <button class="btn small" id="adminClose">닫기</button>
   </div>
 </div>
+
+<!-- 프레임 더보기: 드라이브 테마 폴더의 그림 고르기 -->
+<div class="modal" id="themeModal">
+  <div class="panel gallery">
+    <h2>프레임 더보기</h2>
+    <div class="tgrid" id="themeGrid"></div>
+    <button class="btn ghost small" id="themeClose">닫기</button>
+  </div>
+</div>
+
+<button id="fsBtn" aria-label="전체화면"><svg><use href="#i-full"/></svg>전체화면</button>
 
 <div id="toast"></div>
 <div id="badge">미리보기 모드 · 저장은 시트에 설치한 앱에서 돼요</div>
@@ -346,7 +383,11 @@ const HAS_API = IS_GAS || location.protocol.startsWith('http');
 function callServer(fn, args = {}){
   if (IS_GAS) return new Promise((ok, fail) => {
     const r = google.script.run.withSuccessHandler(ok).withFailureHandler(fail);
-    if (fn === 'config') r.getConfig(); else if (fn === 'save') r.savePhoto(args.b64, args.layout); else r.adminStats(args.pin);
+    if (fn === 'config') r.getConfig();
+    else if (fn === 'save') r.savePhoto(args.b64, args.layout);
+    else if (fn === 'admin') r.adminStats(args.pin);
+    else if (fn === 'themes') r.listThemes();
+    else if (fn === 'theme') r.getTheme(args.id);
   });
   // text/plain으로 보내야 브라우저가 사전 확인(CORS preflight)을 안 해서 Apps Script가 받을 수 있어요
   return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: fn, ...args }) })
@@ -359,8 +400,9 @@ const SANS = 'Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';
 const DEFAULT_CFG = {
   appName: '스마일네컷', footer: '2026 유가중 스마일마켓', countdown: 5, retakes: 1, extra: 2, poseOn: true,
   poses: ['하트 만들기','놀란 표정','브이 두 개','옆 사람 볼 콕','손가락 하트','윙크','꽃받침','엄지 척','머리 위 하트','볼 빵빵'],
-  qrOn: true
+  qrOn: true, dateOn: true
 };
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 let CFG = { ...DEFAULT_CFG };
 
 /* ================= 프레임 모양 · 색 ================= */
@@ -376,9 +418,6 @@ const COLORS = {
   white:    { name: '화이트', c: '#ffffff' },
   black:    { name: '블랙',   c: '#151515' },
   gray:     { name: '그레이', c: '#d8d8dc' },
-  pink:     { name: '핑크',   c: '#ffd3df' },
-  navy:     { name: '네이비', c: '#1e2a47' },
-  red:      { name: '레드',   c: '#d42a3c' },
   // 컨셉 프레임: under = 사진 아래 배경 무늬(여백에만 보임), icons = 아래쪽 제목 양옆 그림
   xmas:   { name: '크리스마스', c: '#1f5c3a', sw: 'linear-gradient(135deg,#1f5c3a 55%,#d42a3c 55%)', icon: '🎄', icons: ['🎄', '🎅'], under: drawSnow },
   sports: { name: '스포츠',     c: '#2453d6', sw: 'linear-gradient(135deg,#2453d6 55%,#ff8a1f 55%)', icon: '⚽', icons: ['⚽', '🏆'], under: drawSportsStripes },
@@ -433,6 +472,7 @@ function applyCfg(){
   $('#idleFooter').textContent = CFG.footer;
   document.title = CFG.appName;
   S.timer = CFG.countdown;
+  S.dateOn = CFG.dateOn !== false;
   renderIdleQr();
 }
 /* 대기 화면 옆 접속 QR — 배포 주소가 있을 때만 표시 */
@@ -567,6 +607,7 @@ function compose(colorId, lid, shots, scale = 1, stickers = null){
   const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
   const x = c.getContext('2d'); x.scale(scale, scale);
   x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  if (col.img) drawCover(x, col.img, W, H);
   if (col.under) { x.save(); col.under(x, W, H, u, H - foot); x.restore(); }
   for (let i = 0; i < l.count; i++) {
     const px = m + (i % l.cols) * (l.pw + g), py = top + Math.floor(i / l.cols) * (l.ph + g);
@@ -585,9 +626,8 @@ function compose(colorId, lid, shots, scale = 1, stickers = null){
   }
   x.fillStyle = ink; fitFont(x, CFG.appName, 800, Math.round(64 * u), tw);
   x.fillText(CFG.appName, W / 2, fy + foot * .44);
-  const st = CFG.footer ? `${dateStr()}  ·  ${CFG.footer}` : dateStr();
-  x.fillStyle = sub; fitFont(x, st, 600, Math.round(27 * u), tw);
-  x.fillText(st, W / 2, fy + foot * .74);
+  const st = [S.dateOn ? dateStr() : '', CFG.footer].filter(Boolean).join('  ·  ');
+  if (st) { x.fillStyle = sub; fitFont(x, st, 600, Math.round(27 * u), tw); x.fillText(st, W / 2, fy + foot * .74); }
   if (stickers) stickers.forEach(s => {
     x.save(); x.translate(s.x * W, s.y * H); x.rotate(s.r);
     x.font = `${s.s * W}px ${EMOJI_FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#000'; x.globalAlpha = 1;
@@ -618,12 +658,15 @@ function openReady(){
   $('#optModeIco').setAttribute('href', S.mode === 'auto' ? '#i-cam' : '#i-tap');
   $('#optPickT').textContent = S.pickOn ? `${l.count + (CFG.extra || 2)}장 찍고 ${l.count}장 고르기` : '고르기 없이 바로';
   $('#optPick').classList.toggle('off', !S.pickOn);
+  $('#optDateT').textContent = S.dateOn ? '날짜 넣기' : '날짜 빼기';
+  $('#optDate').classList.toggle('off', !S.dateOn);
   show('ready');
 }
 $('#readyBack').onclick = () => show('idle');
 $('#optTimer').onclick = () => { const o = [3, 5, 7, 10]; S.timer = o[(o.indexOf(S.timer) + 1) % o.length] || 5; openReady(); };
 $('#optMode').onclick = () => { S.mode = S.mode === 'auto' ? 'manual' : 'auto'; openReady(); };
 $('#optPick').onclick = () => { S.pickOn = !S.pickOn; openReady(); };
+$('#optDate').onclick = () => { S.dateOn = !S.dateOn; openReady(); };
 $('#openPicker').onclick = openPicker;
 $('#goShoot').onclick = () => { S.retakesLeft = CFG.retakes; startShoot(); };
 
@@ -643,11 +686,77 @@ function openPicker(){
   Object.entries(COLORS).forEach(([k, v]) => {
     const d = document.createElement('div');
     d.className = 'swi' + (k === S.color ? ' sel' : '');
-    d.innerHTML = `<div class="sw" style="background:${v.sw || v.c}">${v.icon || ''}</div><span>${v.name}</span>`;
+    d.innerHTML = `<div class="sw" style="background:${v.sw || v.c}">${v.icon || ''}</div><span>${esc(v.name)}</span>`;
     d.onclick = () => { S.color = k; openPicker(); };
     sb.appendChild(d);
   });
+  const more = document.createElement('div');
+  more.className = 'swi';
+  more.innerHTML = '<div class="sw more">＋</div><span>더보기</span>';
+  more.onclick = openGallery;
+  sb.appendChild(more);
   show('picker');
+}
+
+/* ---- 프레임 더보기: 드라이브 테마 폴더의 그림을 프레임 배경으로 ---- */
+let THEMES = null; // 한 번 불러온 테마 목록은 다시 쓰기
+const themeKey = id => 'th_' + id;
+function openGallery(){
+  $('#themeModal').classList.add('on');
+  if (THEMES) { renderGallery(); return; }
+  if (!HAS_API) { renderGallery('미리보기에서는 드라이브 테마를 불러올 수 없어요.'); return; }
+  renderGallery('테마를 불러오는 중…');
+  callServer('themes')
+    .then(r => { THEMES = r.themes || []; renderGallery(); })
+    .catch(e => renderGallery('테마를 불러오지 못했어요: ' + e.message));
+}
+function renderGallery(msg){
+  const g = $('#themeGrid'); g.innerHTML = '';
+  if (msg || !THEMES.length) {
+    const p = document.createElement('div'); p.className = 'tmsg';
+    p.textContent = msg || '테마 폴더에 그림이 없어요. 구글 드라이브 테마 폴더에 PNG·JPG 그림을 넣어 주세요.';
+    g.appendChild(p); return;
+  }
+  THEMES.forEach(t => {
+    const d = document.createElement('div');
+    d.className = 'tcard' + (S.color === themeKey(t.id) ? ' sel' : '');
+    const ti = document.createElement('div'); ti.className = 'ti';
+    if (t.thumb) ti.style.backgroundImage = `url('${t.thumb}')`; else ti.textContent = '🖼️';
+    const sp = document.createElement('span'); sp.textContent = t.name;
+    d.append(ti, sp);
+    d.onclick = () => addTheme(t, d);
+    g.appendChild(d);
+  });
+}
+async function addTheme(t, card){
+  const key = themeKey(t.id);
+  if (!COLORS[key]) {
+    card.classList.add('loading');
+    try {
+      const r = await callServer('theme', { id: t.id });
+      const img = await loadImg(r.data);
+      COLORS[key] = { name: t.name, c: avgHex(img), sw: `url('${t.thumb || r.data}') center/cover`, img };
+    } catch (e) { card.classList.remove('loading'); toast('테마를 불러오지 못했어요: ' + e.message); return; }
+  }
+  S.color = key;
+  $('#themeModal').classList.remove('on');
+  openPicker();
+}
+$('#themeClose').onclick = () => $('#themeModal').classList.remove('on');
+function loadImg(src){ return new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fail(new Error('그림을 읽을 수 없어요')); i.src = src; }); }
+function drawCover(x, img, W, H){
+  const s = Math.max(W / img.width, H / img.height), w = img.width * s, h = img.height * s;
+  x.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+}
+// 글자 색(검정/흰색)을 정하려고 그림 아래쪽(제목·문구가 들어가는 곳)의 평균 색을 구함
+function avgHex(img){
+  const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, img.height * .75, img.width, img.height * .25, 0, 0, 16, 16);
+  const d = x.getImageData(0, 0, 16, 16).data; let r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  const n = d.length / 4, h = v => Math.round(v / n).toString(16).padStart(2, '0');
+  return '#' + h(r) + h(g) + h(b);
 }
 $('#pickerBack').onclick = openReady;
 $('#pickerDone').onclick = openReady;
@@ -930,6 +1039,24 @@ $('#pinCancel').onclick = () => $('#pinModal').classList.remove('on');
 $('#swapCam').onclick = async () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; await startCamera(); $('#camLabel').textContent = S.facing === 'user' ? '전면' : '후면'; toast(S.camOK ? '카메라를 바꿨어요' : '카메라를 켤 수 없어요'); };
 $('#reloadCfg').onclick = async () => { await loadCfg(); toast('설정을 다시 불러왔어요'); };
 $('#adminClose').onclick = () => $('#adminModal').classList.remove('on');
+
+/* ================= 전체화면 (앱처럼) ================= */
+// 브라우저는 화면을 한 번 눌러야만 전체화면을 허락해서, 대기 화면을 처음 누를 때 같이 켬
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsCan = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isApp = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
+function enterFs(){
+  const el = document.documentElement;
+  try { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+function exitFs(){ try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }
+function syncFsBtn(){ $('#fsBtn').classList.toggle('on', fsCan() && !fsEl() && !isApp()); }
+let fsAuto = true; // 관리자가 직접 끄면 대기 화면을 눌러도 다시 켜지지 않게
+$('#fsBtn').onclick = e => { e.stopPropagation(); fsAuto = true; enterFs(); };
+$('#idle').addEventListener('click', () => { if (fsAuto && fsCan() && !fsEl() && !isApp()) enterFs(); }, true);
+$('#fsToggle').onclick = () => { if (fsEl()) { fsAuto = false; exitFs(); } else { fsAuto = true; enterFs(); } };
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, syncFsBtn));
+syncFsBtn();
 
 /* ================= 시작 ================= */
 (async () => {
