@@ -74,6 +74,10 @@ function ensureSetup_() {
     l.setColumnWidth(2, 160); l.setColumnWidth(4, 220); l.setColumnWidth(5, 380);
     l.setFrozenRows(1);
   }
+  if (l.getRange(1, 6).getValue() === '') {
+    l.getRange(1, 6).setValue('영상 링크').setFontWeight('bold').setBackground('#ffe2c6');
+    l.setColumnWidth(6, 380);
+  }
 }
 
 /* ---------- 설정 읽기 ---------- */
@@ -204,6 +208,7 @@ function doPost(e) {
     if (req.action === 'admin') return json_(adminStats(req.pin));
     if (req.action === 'themes') return json_(listThemes());
     if (req.action === 'theme') return json_(getTheme(req.id));
+    if (req.action === 'video') return json_(saveVideo(req.b64, req.name, req.row));
     return json_({ ok: false, error: '알 수 없는 요청이에요.' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -248,10 +253,29 @@ function savePhoto(base64, layout) {
 
     const url = 'https://drive.google.com/file/d/' + file.getId() + '/view';
     log.appendRow([no, now, String(layout || ''), name, url]);
-    return { ok: true, no: no, url: url, shared: shared, qrOn: cfg.qrOn };
+    return { ok: true, no: no, url: url, shared: shared, qrOn: cfg.qrOn, name: name.replace(/\.jpg$/, ''), row: log.getLastRow() };
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- 촬영 과정 영상 (2배속 MP4, 드라이브에만 보관 · 공유 안 함) ---------- */
+function saveVideo(base64, name, row) {
+  name = String(name || '');
+  row = Number(row);
+  // 방금 저장한 사진 이름(예: 20261221_204512_007)과 같은 이름으로만 저장
+  if (!/^\d{8}_\d{6}_\d{3,}$/.test(name)) throw new Error('영상 이름이 올바르지 않아요.');
+  if (String(base64 || '').length > 40 * 1024 * 1024) throw new Error('영상이 너무 커요.');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const log = ss.getSheetByName(SHEET_LOG);
+  if (!(row >= 2 && row <= log.getLastRow()) || String(log.getRange(row, 4).getValue()) !== name + '.jpg') {
+    throw new Error('기록 시트에서 사진을 찾을 수 없어요.');
+  }
+  const blob = Utilities.newBlob(Utilities.base64Decode(base64), 'video/mp4', name + '.mp4');
+  const file = getFolder_().createFile(blob);
+  const url = 'https://drive.google.com/file/d/' + file.getId() + '/view';
+  log.getRange(row, 6).setValue(url);
+  return { ok: true, url: url };
 }
 
 /* ---------- 관리자 화면 ---------- */

@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.1/build/mp4-muxer.min.js"></script>
 <style>
 :root{--bg:#fff;--ink:#111;--sub:#8a8a8f;--card:#f3f3f5;--line:#e6e6ea}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -388,6 +389,7 @@ function callServer(fn, args = {}){
     else if (fn === 'admin') r.adminStats(args.pin);
     else if (fn === 'themes') r.listThemes();
     else if (fn === 'theme') r.getTheme(args.id);
+    else if (fn === 'video') r.saveVideo(args.b64, args.name, args.row);
   });
   // text/plain으로 보내야 브라우저가 사전 확인(CORS preflight)을 안 해서 Apps Script가 받을 수 있어요
   return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: fn, ...args }) })
@@ -800,6 +802,73 @@ function cropToCanvas(src, sw0, sh0, mirror){
 }
 const grabFrame = () => { const v = $('#shootCam'); return cropToCanvas(v, v.videoWidth, v.videoHeight, S.facing === 'user'); };
 
+/* ================= 촬영 과정 2배속 영상 (드라이브에만 보관) ================= */
+// 찍는 동안 카메라 화면 + 카운트다운 + 셔터 번쩍을 그려서, 시간을 절반으로 줄여 MP4로 만듦
+// (WebCodecs를 못 쓰는 브라우저에서는 조용히 건너뛰고 사진만 저장)
+const VIDEO_SPEED = 2, REC_FPS = 24;
+const REC = { on: false, enc: null, mux: null, cv: null, x: null, t0: 0, n: 0, timer: null, flashAt: -1e9 };
+async function recStart(){
+  recCancel(); S.video = null;
+  try {
+    if (!window.VideoEncoder || !window.Mp4Muxer || !S.camOK) return;
+    const l = L(), ar = l.pw / l.ph, long = 720;
+    const W = Math.round((ar >= 1 ? long : long * ar) / 2) * 2, H = Math.round((ar >= 1 ? long / ar : long) / 2) * 2;
+    const cfg = { codec: 'avc1.42001f', width: W, height: H, bitrate: 2_500_000, framerate: REC_FPS * VIDEO_SPEED };
+    if (!(await VideoEncoder.isConfigSupported(cfg)).supported) return;
+    const mux = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+    const enc = new VideoEncoder({ output: (chunk, meta) => mux.addVideoChunk(chunk, meta), error: () => recCancel() });
+    enc.configure(cfg);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    Object.assign(REC, { on: true, enc, mux, cv, x: cv.getContext('2d'), t0: performance.now(), n: 0, flashAt: -1e9 });
+    REC.timer = setInterval(recFrame, 1000 / REC_FPS);
+  } catch (e) { recCancel(); }
+}
+function recFrame(){
+  if (!REC.on) return;
+  const v = $('#shootCam'), { cv, x } = REC, W = cv.width, H = cv.height;
+  if (!v.videoWidth || REC.enc.encodeQueueSize > 6) return; // 컴퓨터가 느리면 몇 장 건너뜀
+  const now = performance.now();
+  if (now - REC.t0 > 180000) return; // 3분이 넘으면 더 담지 않음 (영상이 너무 커지지 않게)
+  // 카메라 화면을 사진과 같은 비율로 잘라서 그리기 (전면 카메라는 거울처럼)
+  const sw0 = v.videoWidth, sh0 = v.videoHeight, ar = W / H;
+  let sw = sw0, sh = sw0 / ar; if (sh > sh0) { sh = sh0; sw = sh0 * ar; }
+  x.save();
+  if (S.facing === 'user') { x.translate(W, 0); x.scale(-1, 1); }
+  x.drawImage(v, (sw0 - sw) / 2, (sh0 - sh) / 2, sw, sh, 0, 0, W, H);
+  x.restore();
+  // 카운트다운 숫자
+  const k = $('#count').textContent;
+  if (k) {
+    x.save(); x.font = `900 ${Math.round(H * .34)}px ${SANS}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = H * .025; x.strokeStyle = 'rgba(0,0,0,.55)'; x.strokeText(k, W / 2, H / 2);
+    x.fillStyle = '#fff'; x.fillText(k, W / 2, H / 2); x.restore();
+  }
+  // 셔터 번쩍 (0.5초 동안 하얗게 사라짐 → 2배속 영상에서는 0.25초)
+  const fa = 1 - (now - REC.flashAt) / 500;
+  if (fa > 0) { x.save(); x.globalAlpha = Math.min(1, fa * 1.2); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.restore(); }
+  try {
+    const frame = new VideoFrame(cv, { timestamp: Math.round((now - REC.t0) * 1000 / VIDEO_SPEED), duration: Math.round(1e6 / REC_FPS / VIDEO_SPEED) });
+    REC.enc.encode(frame, { keyFrame: REC.n % (REC_FPS * 2) === 0 });
+    frame.close(); REC.n++;
+  } catch (e) { recCancel(); }
+}
+const recFlash = () => { REC.flashAt = performance.now(); };
+async function recStop(){
+  if (!REC.on) return null;
+  clearInterval(REC.timer); REC.on = false;
+  try {
+    await REC.enc.flush(); REC.enc.close(); REC.mux.finalize();
+    return REC.n > 0 ? new Blob([REC.mux.target.buffer], { type: 'video/mp4' }) : null;
+  } catch (e) { return null; }
+  finally { REC.enc = REC.mux = null; }
+}
+function recCancel(){
+  clearInterval(REC.timer); REC.on = false;
+  try { if (REC.enc && REC.enc.state !== 'closed') REC.enc.close(); } catch (e) {}
+  REC.enc = REC.mux = null;
+}
+const blobToB64 = b => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = fail; r.readAsDataURL(b); });
+
 let tapResolve = null;
 function waitTap(){ $('#shotBtn').style.display = 'inline-block'; return new Promise(r => tapResolve = r); }
 function doTap(){ if (tapResolve) { const r = tapResolve; tapResolve = null; $('#shotBtn').style.display = 'none'; r(); } }
@@ -825,6 +894,7 @@ async function startShoot(){
     return;
   }
   $('#fileShot').style.display = 'none';
+  await recStart();
   if (S.mode === 'auto') { $('#pose').textContent = `준비하세요! (${n}컷)`; await sleep(1500); }
   for (let i = 0; i < n; i++) {
     if (!S.running) return;
@@ -837,13 +907,14 @@ async function startShoot(){
     }
     $('#count').textContent = '';
     const f = $('#flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
-    shutter(); S.all.push(grabFrame()); renderThumbs();
+    shutter(); recFlash(); S.all.push(grabFrame()); renderThumbs();
     await sleep(800);
   }
   S.running = false;
+  S.video = await recStop();
   afterShoot();
 }
-$('#shootBack').onclick = () => { S.running = false; doTap(); $('#count').textContent = ''; openReady(); };
+$('#shootBack').onclick = () => { S.running = false; recCancel(); doTap(); $('#count').textContent = ''; openReady(); };
 $('#fileShot').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -986,8 +1057,9 @@ $('#saveBtn').onclick = () => {
   show('saving');
   const b64 = S.finalUrl.split(',')[1], label = `${L().name} · ${COLORS[S.color].name}${S.stickers.length ? ' · 스티커 ' + S.stickers.length : ''}`;
   if (HAS_API) {
+    const vid = S.video;
     callServer('save', { b64, layout: label })
-      .then(onSaved)
+      .then(r => { onSaved(r); if (vid && r && r.ok) saveVideo(vid, r); })
       .catch(e => { toast('저장에 실패했어요: ' + e.message, 4500); show('deco'); });
   } else { localCount++; setTimeout(() => onSaved({ ok: true, preview: true }), 700); }
 };
@@ -1009,7 +1081,14 @@ function onSaved(r){
   clearInterval(S.doneTimer);
   S.doneTimer = setInterval(() => { sec--; $('#doneSec').textContent = sec; if (sec <= 0) resetToIdle(); }, 1000);
 }
-function resetToIdle(){ clearInterval(S.doneTimer); S.running = false; S.all = []; S.stickers = []; setShots([]); show('idle'); }
+// 사진 저장이 끝난 뒤 영상은 뒤에서 따로 올림 (손님은 기다리지 않아도 됨)
+async function saveVideo(blob, r){
+  try {
+    if (blob.size > 30 * 1024 * 1024) return;
+    await callServer('video', { b64: await blobToB64(blob), name: r.name, row: r.row });
+  } catch (e) { console.warn('영상 저장 실패', e); }
+}
+function resetToIdle(){ clearInterval(S.doneTimer); recCancel(); S.video = null; S.running = false; S.all = []; S.stickers = []; setShots([]); show('idle'); }
 $('#doneBtn').onclick = resetToIdle;
 
 /* ================= 관리자 ================= */
@@ -1066,7 +1145,7 @@ syncFsBtn();
   startCamera();
 })();
 
-if (location.protocol === 'file:') window.__t = { S, compose, LAYOUTS, COLORS, openReady, openPicker, openDeco, setShots, addSticker, renderStickers, show };
+if (location.protocol === 'file:') window.__t = { S, compose, LAYOUTS, COLORS, openReady, openPicker, openDeco, setShots, addSticker, renderStickers, show, startShoot };
 }
 </script>
 </body>
