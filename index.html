@@ -1052,13 +1052,6 @@ function recFrame(){
   if (S.facing === 'user') { x.translate(W, 0); x.scale(-1, 1); }
   x.drawImage(v, (sw0 - sw) / 2, (sh0 - sh) / 2, sw, sh, 0, 0, W, H);
   x.restore();
-  // 카운트다운 숫자
-  const k = $('#count').textContent;
-  if (k) {
-    x.save(); x.font = `900 ${Math.round(H * .34)}px ${SANS}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.lineWidth = H * .025; x.strokeStyle = 'rgba(0,0,0,.55)'; x.strokeText(k, W / 2, H / 2);
-    x.fillStyle = '#fff'; x.fillText(k, W / 2, H / 2); x.restore();
-  }
   // 셔터 번쩍 (0.5초 동안 하얗게 사라짐 → 2배속 영상에서는 0.25초)
   const fa = 1 - (now - REC.flashAt) / 500;
   if (fa > 0) { x.save(); x.globalAlpha = Math.min(1, fa * 1.2); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.restore(); }
