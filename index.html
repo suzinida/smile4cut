@@ -339,6 +339,20 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
 {
 const $ = s => document.querySelector(s);
 const IS_GAS = !!(window.google && google.script && google.script.run);
+// GitHub Pages 등 Apps Script 밖에서 열었을 때 설정·저장·관리자 기능을 부를 Apps Script 웹 앱 주소
+const API_URL = 'https://script.google.com/macros/s/AKfycbzaE0K04u9glzsJBiGliSQd9-AEk0A3eFvu7awvrg_Ln-MAbwpLfTJzr_N8F2AM6oJe/exec';
+const HAS_API = IS_GAS || location.protocol.startsWith('http');
+// 서버 함수 부르기: Apps Script 안에서는 google.script.run, 밖에서는 fetch
+function callServer(fn, args = {}){
+  if (IS_GAS) return new Promise((ok, fail) => {
+    const r = google.script.run.withSuccessHandler(ok).withFailureHandler(fail);
+    if (fn === 'config') r.getConfig(); else if (fn === 'save') r.savePhoto(args.b64, args.layout); else r.adminStats(args.pin);
+  });
+  // text/plain으로 보내야 브라우저가 사전 확인(CORS preflight)을 안 해서 Apps Script가 받을 수 있어요
+  return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: fn, ...args }) })
+    .then(r => { if (!r.ok) throw new Error('서버 응답 ' + r.status); return r.json(); })
+    .then(d => { if (d && d.error) throw new Error(d.error); return d; });
+}
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 const SANS = 'Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';
 
@@ -432,11 +446,14 @@ function renderIdleQr(){
 $('#idleQr').addEventListener('click', e => e.stopPropagation()); // QR을 눌러도 촬영이 시작되지 않게
 function loadCfg(){
   return new Promise(res => {
-    if (!IS_GAS) { applyCfg(); res(); return; }
-    google.script.run
-      .withSuccessHandler(c => { CFG = { ...DEFAULT_CFG, ...c }; if (!CFG.poses || !CFG.poses.length) CFG.poses = DEFAULT_CFG.poses; applyCfg(); res(); })
-      .withFailureHandler(e => { toast('설정을 불러오지 못했어요: ' + e.message); applyCfg(); res(); })
-      .getConfig();
+    if (!HAS_API) { applyCfg(); res(); return; }
+    callServer('config')
+      .then(c => {
+        CFG = { ...DEFAULT_CFG, ...c }; if (!CFG.poses || !CFG.poses.length) CFG.poses = DEFAULT_CFG.poses;
+        if (!IS_GAS) CFG.appUrl = location.origin + location.pathname; // 대기 화면 QR은 지금 보고 있는 주소로
+        applyCfg(); res();
+      })
+      .catch(e => { toast('설정을 불러오지 못했어요: ' + e.message); applyCfg(); res(); });
   });
 }
 
@@ -859,10 +876,10 @@ $('#saveBtn').onclick = () => {
   S.finalUrl = compose(S.color, S.layout, shotsWith(S.filter), 1, S.stickers).toDataURL('image/jpeg', .9);
   show('saving');
   const b64 = S.finalUrl.split(',')[1], label = `${L().name} · ${COLORS[S.color].name}${S.stickers.length ? ' · 스티커 ' + S.stickers.length : ''}`;
-  if (IS_GAS) {
-    google.script.run.withSuccessHandler(onSaved)
-      .withFailureHandler(e => { toast('저장에 실패했어요: ' + e.message, 4500); show('deco'); })
-      .savePhoto(b64, label);
+  if (HAS_API) {
+    callServer('save', { b64, layout: label })
+      .then(onSaved)
+      .catch(e => { toast('저장에 실패했어요: ' + e.message, 4500); show('deco'); });
   } else { localCount++; setTimeout(() => onSaved({ ok: true, preview: true }), 700); }
 };
 function onSaved(r){
@@ -897,7 +914,7 @@ hot.addEventListener('mousedown', startPress);
 function openPin(){ $('#pinIn').value = ''; $('#pinModal').classList.add('on'); setTimeout(() => $('#pinIn').focus(), 60); }
 function checkPin(){
   const pin = $('#pinIn').value;
-  if (IS_GAS) google.script.run.withSuccessHandler(r => { if (!r.ok) { toast('PIN이 맞지 않아요'); return; } openAdmin(r); }).withFailureHandler(e => toast(e.message)).adminStats(pin);
+  if (HAS_API) callServer('admin', { pin }).then(r => { if (!r.ok) { toast('PIN이 맞지 않아요'); return; } openAdmin(r); }).catch(e => toast(e.message));
   else if (pin === '1234') openAdmin({ today: localCount, total: localCount });
   else toast('PIN이 맞지 않아요 (미리보기 PIN: 1234)');
 }
@@ -916,7 +933,7 @@ $('#adminClose').onclick = () => $('#adminModal').classList.remove('on');
 
 /* ================= 시작 ================= */
 (async () => {
-  if (!IS_GAS) $('#badge').style.display = 'block';
+  if (!HAS_API) $('#badge').style.display = 'block';
   await loadCfg();
   try { await Promise.race([document.fonts.load('800 40px Pretendard'), sleep(2500)]); } catch (e) {}
   startCamera();

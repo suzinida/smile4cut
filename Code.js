@@ -137,10 +137,28 @@ function getFolder_() {
   return folder;
 }
 
-/* ---------- 웹 앱 화면 ---------- */
-function doGet() {
+/* ---------- GitHub Pages 화면이 부르는 API ---------- */
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (req.action === 'config') return json_(getConfig());
+    if (req.action === 'save') return json_(savePhoto(req.b64, req.layout));
+    if (req.action === 'admin') return json_(adminStats(req.pin));
+    return json_({ ok: false, error: '알 수 없는 요청이에요.' });
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+/* ---------- 웹 앱 화면 (Apps Script 주소로 열 때) ---------- */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.api === 'config') return json_(getConfig());
   const cfg = getSettings_();
-  return HtmlService.createHtmlOutputFromFile('Index')
+  return HtmlService.createHtmlOutputFromFile('index')
     .setTitle(cfg.appName)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
