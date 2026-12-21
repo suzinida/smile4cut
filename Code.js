@@ -172,18 +172,25 @@ function folderOf_(url, label, propPrefix, autoName) {
 /* ---------- 프레임 더보기 (드라이브 테마) ---------- */
 const THEME_TYPES = /^image\/(png|jpeg|webp|gif)$/;
 
-function listThemes() {
+// 파일 이름 "테마이름_모양.jpg" (예: 크리스마스_기본네컷.jpg) → 모양이 같은 것만 골라서 돌려줌
+const normLayout_ = s => String(s || '').replace(/\s/g, '').replace(/×/g, 'x').toLowerCase();
+
+function listThemes(layout) {
+  const want = normLayout_(layout);
   const it = getThemeFolder_().getFiles();
   const out = [];
-  while (it.hasNext() && out.length < 60) {
+  while (it.hasNext() && out.length < 100) {
     const f = it.next();
     if (!THEME_TYPES.test(f.getMimeType())) continue;
+    const base = f.getName().replace(/\.[^.]+$/, ''), k = base.lastIndexOf('_');
+    const name = k > 0 ? base.slice(0, k) : base, lay = k > 0 ? normLayout_(base.slice(k + 1)) : '';
+    if (want && lay && lay !== want) continue; // 다른 모양용 그림은 건너뜀 (모양 표시가 없는 그림은 모든 모양에 보여 줌)
     let thumb = '';
     try {
       const t = f.getThumbnail();
       if (t) thumb = 'data:' + (t.getContentType() || 'image/png') + ';base64,' + Utilities.base64Encode(t.getBytes());
     } catch (e) { /* 미리보기 그림이 없으면 이름만 보여 줌 */ }
-    out.push({ id: f.getId(), name: f.getName().replace(/\.[^.]+$/, ''), thumb: thumb });
+    out.push({ id: f.getId(), name: name, layout: lay, thumb: thumb });
   }
   out.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   return { ok: true, themes: out };
@@ -213,7 +220,7 @@ function doPost(e) {
     if (req.action === 'config') return json_(getConfig());
     if (req.action === 'save') return json_(savePhoto(req.b64, req.layout));
     if (req.action === 'admin') return json_(adminStats(req.pin));
-    if (req.action === 'themes') return json_(listThemes());
+    if (req.action === 'themes') return json_(listThemes(req.layout));
     if (req.action === 'theme') return json_(getTheme(req.id));
     if (req.action === 'video') return json_(saveVideo(req.b64, req.name, req.row));
     return json_({ ok: false, error: '알 수 없는 요청이에요.' });

@@ -78,8 +78,8 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
 .framecard b{display:block;font-size:clamp(17px,3vmin,28px);font-weight:800}
 .framecard small{color:var(--sub);font-size:clamp(13px,2.2vmin,20px)}
 .framecard .chev{margin-left:auto;color:#bbb;width:28px;height:28px;flex:none}
-.opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4vmin}
-.opt{font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center;gap:1vmin;padding:2.4vmin 1vmin;border:2px solid var(--line);border-radius:18px;background:#fff;cursor:pointer;font-size:clamp(13px,2.2vmin,20px);font-weight:700;line-height:1.3}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.4vmin}
+.opt{font:inherit;color:inherit;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:1.2vmin;padding:2vmin 1.4vmin;border:2px solid var(--line);border-radius:18px;background:#fff;cursor:pointer;font-size:clamp(13px,2.2vmin,20px);font-weight:700;line-height:1.3}
 .opt svg{width:clamp(26px,4.4vmin,40px);height:clamp(26px,4.4vmin,40px)}
 .opt.off{color:#b5b5ba}
 .layouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4vmin}
@@ -356,7 +356,7 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
 <!-- 프레임 더보기: 드라이브 테마 폴더의 그림 고르기 -->
 <div class="modal" id="themeModal">
   <div class="panel gallery">
-    <h2>프레임 더보기</h2>
+    <h2 id="themeTitle">프레임 더보기</h2>
     <div class="tgrid" id="themeGrid"></div>
     <button class="btn ghost small" id="themeClose">닫기</button>
   </div>
@@ -381,7 +381,7 @@ function callServer(fn, args = {}){
     if (fn === 'config') r.getConfig();
     else if (fn === 'save') r.savePhoto(args.b64, args.layout);
     else if (fn === 'admin') r.adminStats(args.pin);
-    else if (fn === 'themes') r.listThemes();
+    else if (fn === 'themes') r.listThemes(args.layout);
     else if (fn === 'theme') r.getTheme(args.id);
     else if (fn === 'video') r.saveVideo(args.b64, args.name, args.row);
   });
@@ -715,6 +715,8 @@ function drawTheme(x, T, G){
 }
 
 function frameSize(lid, fid){
+  const DF = (COLORS[fid] || {}).drive ? COLORS[fid].frames[lid] : null;
+  if (DF && DF.holes) return { W: DF.img.width, H: DF.img.height }; // 드라이브 테마는 그림 크기 그대로
   const l = LAYOUTS[lid], T = (COLORS[fid] || {}).theme;
   const m = T === 'xmas' ? 130 : 48, g = l.count >= 8 ? 20 : 26;
   const W = l.cols * l.pw + (l.cols - 1) * g + m * 2, u = Math.min(W, 1900) / 1200;
@@ -727,6 +729,8 @@ function frameSize(lid, fid){
 }
 function compose(colorId, lid, shots, scale = 1){
   const F = COLORS[colorId] || COLORS.white;
+  const DF = F.drive ? F.frames[lid] : null;
+  if (DF && DF.holes) return composeDrive(DF, lid, shots, scale);
   const G = frameSize(lid, colorId), { l, m, g, W, u, top, foot, H } = G;
   const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
   const x = c.getContext('2d'); x.scale(scale, scale);
@@ -734,7 +738,7 @@ function compose(colorId, lid, shots, scale = 1){
   if (F.theme) txt = drawTheme(x, F.theme, G);
   else {
     x.fillStyle = F.c; x.fillRect(0, 0, W, H);
-    if (F.img) drawCover(x, F.img, W, H); // 프레임 더보기(드라이브 테마) 그림
+    if (DF) drawCover(x, DF.img, W, H); // 사진 칸을 못 찾은 드라이브 테마 그림은 배경으로
     const k = inkOf(F.c);
     txt = { ink: k.ink, sub: k.sub, ty: H - foot + foot * .44, sy: H - foot + foot * .74, side: 0, size: 64 * u };
   }
@@ -772,7 +776,8 @@ $('#idle').addEventListener('click', async () => {
 function openReady(){
   const l = L(), col = COLORS[S.color];
   $('#sampleImg').src = thumb(S.color, S.layout, 760);
-  $('#fcDot').style.background = col.css || col.sw || col.c;
+  const dfr = col.drive ? col.frames[S.layout] : null;
+  $('#fcDot').style.background = dfr && dfr.thumb ? `url('${dfr.thumb}') center/cover` : (col.css || col.sw || col.c);
   $('#fcDot').textContent = '';
   $('#fcName').textContent = `${l.name} · ${col.name}`;
   $('#fcDesc').textContent = '모양과 색 바꾸기';
@@ -802,13 +807,14 @@ function openPicker(){
     const d = document.createElement('div');
     d.className = 'lcard' + (k === S.layout ? ' sel' : '');
     d.innerHTML = `<div class="minibox"><div class="mini" style="grid-template-columns:repeat(${l.cols},${cw}px);grid-template-rows:repeat(${l.rows},${ch}px)">${'<i></i>'.repeat(l.count)}</div></div><b>${l.name}</b><small>${l.desc}</small>`;
-    d.onclick = () => { S.layout = k; openPicker(); };
+    d.onclick = () => changeLayout(k);
     lb.appendChild(d);
   });
   const sb = $('#swatches'); sb.innerHTML = '';
   let grp = '';
   Object.entries(COLORS).forEach(([k, v]) => {
-    const gname = v.theme ? '테마' : v.img ? '더보기 테마' : '단색';
+    if (v.drive) return; // 드라이브 테마는 아래 "더보기" 칸에 보여 줌
+    const gname = v.theme ? '테마' : '단색';
     if (gname !== grp) { grp = gname; const lab = document.createElement('div'); lab.className = 'grp'; lab.textContent = gname; sb.appendChild(lab); }
     const d = document.createElement('div');
     d.className = 'swi' + (k === S.color ? ' sel' : '');
@@ -816,56 +822,87 @@ function openPicker(){
     d.onclick = () => { S.color = k; openPicker(); };
     sb.appendChild(d);
   });
-  const more = document.createElement('div');
-  more.className = 'swi';
-  more.innerHTML = '<div class="sw more">＋</div><span>더보기</span>';
+  const mlab = document.createElement('div'); mlab.className = 'grp'; mlab.textContent = '더보기'; sb.appendChild(mlab);
+  const more = document.createElement('div'), cur = COLORS[S.color];
+  more.className = 'swi' + (cur && cur.drive ? ' sel' : '');
+  const curFr = cur && cur.drive ? cur.frames[S.layout] : null;
+  more.innerHTML = curFr && curFr.thumb
+    ? `<div class="sw" style="background:url('${curFr.thumb}') center/cover"></div><span>${esc(cur.name)}</span>`
+    : '<div class="sw more">＋</div><span>더보기</span>';
   more.onclick = openGallery;
   sb.appendChild(more);
   show('picker');
 }
 
-/* ---- 프레임 더보기: 드라이브 테마 폴더의 그림을 프레임 배경으로 ---- */
-let THEMES = null; // 한 번 불러온 테마 목록은 다시 쓰기
-const themeKey = id => 'th_' + id;
+/* ---- 프레임 더보기: 드라이브 테마 폴더의 "테마이름_모양.jpg" 그림 ---- */
+// 그림 속 회색 사진 칸을 자동으로 찾아서 그 자리에 사진을 넣고, 칸에 걸친 장식은 사진 위에 남김
+const THEMES = {}; // 모양별로 한 번 불러온 테마 목록
+const driveKey = name => 'dt_' + name;
+const layoutTag = lk => LAYOUTS[lk].name.replace(/\s/g, '').replace(/×/g, 'x').toLowerCase();
+async function themesFor(lk){
+  if (!THEMES[lk]) { const r = await callServer('themes', { layout: layoutTag(lk) }); THEMES[lk] = r.themes || []; }
+  return THEMES[lk];
+}
+// 테마 하나의 특정 모양 그림을 받아서 사진 칸 찾기까지 해 두기
+async function loadDriveFrame(name, lk, t){
+  const key = driveKey(name);
+  COLORS[key] = COLORS[key] || { name, drive: true, c: '#ffffff', frames: {} };
+  if (COLORS[key].frames[lk]) return true;
+  if (!t) t = (await themesFor(lk)).find(v => v.name === name);
+  if (!t) return false;
+  const r = await callServer('theme', { id: t.id });
+  const img = await loadImg(r.data);
+  const holes = findHoles(img, LAYOUTS[lk].count);
+  COLORS[key].frames[lk] = { img, holes, overlay: holes ? makeOverlay(img, holes) : null, thumb: t.thumb };
+  return true;
+}
 function openGallery(){
+  $('#themeTitle').textContent = `프레임 더보기 · ${LAYOUTS[S.layout].name}`;
   $('#themeModal').classList.add('on');
-  if (THEMES) { renderGallery(); return; }
   if (!HAS_API) { renderGallery('미리보기에서는 드라이브 테마를 불러올 수 없어요.'); return; }
+  const lk = S.layout;
+  if (THEMES[lk]) { renderGallery(); return; }
   renderGallery('테마를 불러오는 중…');
-  callServer('themes')
-    .then(r => { THEMES = r.themes || []; renderGallery(); })
+  themesFor(lk).then(() => { if (S.layout === lk) renderGallery(); })
     .catch(e => renderGallery('테마를 불러오지 못했어요: ' + e.message));
 }
 function renderGallery(msg){
   const g = $('#themeGrid'); g.innerHTML = '';
-  if (msg || !THEMES.length) {
+  const list = THEMES[S.layout] || [];
+  if (msg || !list.length) {
     const p = document.createElement('div'); p.className = 'tmsg';
-    p.textContent = msg || '테마 폴더에 그림이 없어요. 구글 드라이브 테마 폴더에 PNG·JPG 그림을 넣어 주세요.';
+    p.textContent = msg || `"${LAYOUTS[S.layout].name}" 모양 테마가 없어요. 드라이브 테마 폴더에 "테마이름_${layoutTag(S.layout)}.jpg" 이름으로 그림을 넣어 주세요.`;
     g.appendChild(p); return;
   }
-  THEMES.forEach(t => {
+  list.forEach(t => {
     const d = document.createElement('div');
-    d.className = 'tcard' + (S.color === themeKey(t.id) ? ' sel' : '');
+    d.className = 'tcard' + (S.color === driveKey(t.name) ? ' sel' : '');
     const ti = document.createElement('div'); ti.className = 'ti';
     if (t.thumb) ti.style.backgroundImage = `url('${t.thumb}')`; else ti.textContent = '🖼️';
     const sp = document.createElement('span'); sp.textContent = t.name;
     d.append(ti, sp);
-    d.onclick = () => addTheme(t, d);
+    d.onclick = () => pickDriveTheme(t, d);
     g.appendChild(d);
   });
 }
-async function addTheme(t, card){
-  const key = themeKey(t.id);
-  if (!COLORS[key]) {
-    card.classList.add('loading');
-    try {
-      const r = await callServer('theme', { id: t.id });
-      const img = await loadImg(r.data);
-      COLORS[key] = { name: t.name, c: avgHex(img), sw: `url('${t.thumb || r.data}') center/cover`, img };
-    } catch (e) { card.classList.remove('loading'); toast('테마를 불러오지 못했어요: ' + e.message); return; }
-  }
-  S.color = key;
+async function pickDriveTheme(t, card){
+  card.classList.add('loading');
+  try { await loadDriveFrame(t.name, S.layout, t); }
+  catch (e) { card.classList.remove('loading'); toast('테마를 불러오지 못했어요: ' + e.message); return; }
+  S.color = driveKey(t.name);
   $('#themeModal').classList.remove('on');
+  openPicker();
+}
+// 모양을 바꾸면 같은 테마의 그 모양 그림으로 바꾸기 (없으면 크리스마스로)
+async function changeLayout(k){
+  S.layout = k;
+  const F = COLORS[S.color];
+  if (F && F.drive && !F.frames[k]) {
+    toast('테마를 불러오는 중…', 1500);
+    let ok = false;
+    try { ok = await loadDriveFrame(F.name, k); } catch (e) {}
+    if (!ok) { S.color = 'xmas'; toast(`"${F.name}" 테마에는 이 모양이 없어서 크리스마스 프레임으로 바꿨어요`, 3500); }
+  }
   openPicker();
 }
 $('#themeClose').onclick = () => $('#themeModal').classList.remove('on');
@@ -874,15 +911,70 @@ function drawCover(x, img, W, H){
   const s = Math.max(W / img.width, H / img.height), w = img.width * s, h = img.height * s;
   x.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
 }
-// 글자 색(검정/흰색)을 정하려고 그림 아래쪽(제목·문구가 들어가는 곳)의 평균 색을 구함
-function avgHex(img){
-  const c = document.createElement('canvas'); c.width = 16; c.height = 16;
-  const x = c.getContext('2d');
-  x.drawImage(img, 0, img.height * .75, img.width, img.height * .25, 0, 0, 16, 16);
-  const d = x.getImageData(0, 0, 16, 16).data; let r = 0, g = 0, b = 0;
-  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-  const n = d.length / 4, h = v => Math.round(v / n).toString(16).padStart(2, '0');
-  return '#' + h(r) + h(g) + h(b);
+// 사진을 칸 크기에 맞게 가운데를 잘라서 넣기
+function drawInRect(x, src, r){
+  const sw = src.width, sh = src.height, s = Math.max(r.w / sw, r.h / sh), cw = r.w / s, ch = r.h / s;
+  x.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, r.x, r.y, r.w, r.h);
+}
+// 드라이브 테마 그림으로 완성 사진 만들기 (제목·날짜는 그림에 들어 있는 그대로)
+function composeDrive(fr, lid, shots, scale){
+  const l = LAYOUTS[lid], W = fr.img.width, H = fr.img.height;
+  const c = document.createElement('canvas'); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+  const x = c.getContext('2d'); x.scale(scale, scale);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  fr.holes.forEach((r, i) => drawInRect(x, shots && shots[i] ? shots[i] : placeholder(l.pw, l.ph, i), r));
+  x.drawImage(fr.overlay, 0, 0);
+  return c;
+}
+// 드라이브 테마 그림에서 회색 사진 칸(미리보기 자리)을 찾아내기
+// 사진 칸은 거의 무채색의 밝은 회색(사람 모양 포함)이라 그 영역을 덩어리로 묶어서 찾음
+const isPh = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (r + g + b) / 3; return mx - mn < 18 && l > 150 && l < 244; };
+// 뚫을 때는 조금 넓게 (JPG 얼룩·가장자리 흐림까지 지우기, 흰 말풍선·검은 선·색 장식은 남김)
+const isPhLoose = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (r + g + b) / 3; return mx - mn < 30 && l > 135 && l < 249; };
+function findHoles(img, count){
+  const sc = Math.min(1, 360 / img.width), w = Math.round(img.width * sc), h = Math.round(img.height * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h), seen = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) mask[i] = isPh(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) ? 1 : 0;
+  const comps = [], stack = [];
+  for (let s = 0; s < w * h; s++) {
+    if (!mask[s] || seen[s]) continue;
+    let n = 0, x0 = w, y0 = h, x1 = 0, y1 = 0; stack.push(s); seen[s] = 1;
+    while (stack.length) {
+      const p = stack.pop(), px = p % w, py = (p - px) / w; n++;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      for (const q of [p - 1, p + 1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || seen[q] || !mask[q]) continue;
+        if ((q === p - 1 && px === 0) || (q === p + 1 && px === w - 1)) continue;
+        seen[q] = 1; stack.push(q);
+      }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (n > w * h * .008 && n / (bw * bh) > .6) comps.push({ n, x0, y0, x1, y1 });
+  }
+  if (comps.length < count) return null;
+  comps.sort((a, b) => b.n - a.n);
+  const pick = comps.slice(0, count);
+  // 너무 작은 덩어리가 섞이면(가장 큰 것의 1/3 미만) 실패로 봄
+  if (pick[count - 1].n < pick[0].n / 3) return null;
+  const rects = pick.map(k => ({ x: k.x0 / sc, y: k.y0 / sc, w: (k.x1 - k.x0 + 1) / sc, h: (k.y1 - k.y0 + 1) / sc }));
+  // 위→아래, 같은 줄이면 왼→오 순서 (찍은 순서대로 들어가게)
+  rects.sort((a, b) => Math.abs(a.y - b.y) < Math.min(a.h, b.h) * .3 ? a.x - b.x : a.y - b.y);
+  return rects;
+}
+// 사진 칸 안의 회색 부분만 투명하게 뚫은 덮개 그림 (칸에 걸친 꽃·하트 같은 장식은 남음)
+function makeOverlay(img, holes){
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  holes.forEach(r => {
+    const X = Math.max(0, Math.floor(r.x - 3)), Y = Math.max(0, Math.floor(r.y - 3));
+    const W = Math.min(img.width - X, Math.ceil(r.w + 6)), H = Math.min(img.height - Y, Math.ceil(r.h + 6));
+    const id = x.getImageData(X, Y, W, H), a = id.data;
+    for (let i = 0; i < a.length; i += 4) if (isPhLoose(a[i], a[i + 1], a[i + 2])) a[i + 3] = 0;
+    x.putImageData(id, X, Y);
+  });
+  return c;
 }
 $('#pickerBack').onclick = openReady;
 $('#pickerDone').onclick = openReady;
