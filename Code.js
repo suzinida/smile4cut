@@ -128,6 +128,13 @@ function getFolder_() {
   return folderOf_(cfg.folderUrl, '저장 폴더 주소', 'FOLDER_ID_', cfg.folderName);
 }
 
+// 저장 폴더 안의 "사진" / "영상" 폴더 (없으면 처음 저장할 때 자동으로 만듦)
+function subFolder_(name) {
+  const parent = getFolder_();
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
 function getThemeFolder_() {
   const cfg = getSettings_();
   return folderOf_(cfg.themeFolderUrl, '테마 폴더 주소', 'THEME_FOLDER_ID_', '스마일네컷 테마');
@@ -239,7 +246,7 @@ function savePhoto(base64, layout) {
     const name = Utilities.formatDate(now, tz, 'yyyyMMdd_HHmmss') + '_' + ('000' + no).slice(-3) + '.jpg';
 
     const blob = Utilities.newBlob(Utilities.base64Decode(base64), 'image/jpeg', name);
-    const file = getFolder_().createFile(blob);
+    const file = subFolder_('사진').createFile(blob);
 
     let shared = false;
     if (cfg.qrOn) {
@@ -272,7 +279,12 @@ function saveVideo(base64, name, row) {
     throw new Error('기록 시트에서 사진을 찾을 수 없어요.');
   }
   const blob = Utilities.newBlob(Utilities.base64Decode(base64), 'video/mp4', name + '.mp4');
-  const file = getFolder_().createFile(blob);
+  // 부스 여러 대가 동시에 처음 저장할 때 "영상" 폴더가 두 개 생기지 않게 잠금
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let folder;
+  try { folder = subFolder_('영상'); } finally { lock.releaseLock(); }
+  const file = folder.createFile(blob);
   const url = 'https://drive.google.com/file/d/' + file.getId() + '/view';
   log.getRange(row, 6).setValue(url);
   return { ok: true, url: url };
