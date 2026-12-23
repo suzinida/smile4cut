@@ -112,6 +112,9 @@ h2{font-size:clamp(22px,4.2vmin,42px);font-weight:800;letter-spacing:-.5px}
 .stage video.mirror{transform:scaleX(-1)}
 #stageMsg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:6vmin;font-size:clamp(16px,3vmin,28px);line-height:1.6;color:#ddd}
 #count{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30vmin;font-weight:900;color:#fff;text-shadow:0 6px 30px rgba(0,0,0,.55);pointer-events:none}
+.stage{container-type:inline-size}
+#count.hold{font-size:11vmin;font-size:min(24vmin,20cqw);white-space:nowrap;animation:hold .25s ease-out}
+@keyframes hold{0%{transform:scale(1.15);opacity:0}100%{transform:none;opacity:1}}
 #count.pop{animation:pop .9s ease-out}
 @keyframes pop{0%{transform:scale(1.7);opacity:0}25%{opacity:1}100%{transform:scale(.9);opacity:.85}}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
@@ -475,8 +478,10 @@ async function startCamera(){
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera api');
     // 노트북 웹캠은 facingMode·해상도 조건을 못 맞추는 경우가 있어서, 조건을 점점 줄여 가며 다시 시도
+    // 초당 장수(frameRate)가 높을수록 한 장의 노출이 짧아져서 움직임이 덜 번짐
     const tries = [
-      { facingMode: S.facing, width: { ideal: 1920 }, height: { ideal: 1440 } },
+      { facingMode: S.facing, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { min: 30, ideal: 60 } },
+      { facingMode: S.facing, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 60 } },
       { facingMode: S.facing },
       true
     ];
@@ -487,6 +492,7 @@ async function startCamera(){
     }
     if (!st) throw err || new Error('no camera');
     S.stream = st; S.camOK = true; S.camErr = '';
+    setupPhoto(st.getVideoTracks()[0]);
     document.querySelectorAll('video.cam').forEach(v => { v.srcObject = st; v.play().catch(() => {}); v.classList.toggle('mirror', S.facing === 'user'); });
   } catch (e) {
     S.camOK = false;
@@ -1006,10 +1012,13 @@ function renderThumbs(){
     if (S.all[i]) { const c = document.createElement('canvas'); c.width = 160; c.height = Math.round(160 / ar); c.getContext('2d').drawImage(S.all[i], 0, 0, c.width, c.height); d.appendChild(c); }
   });
 }
-function cropToCanvas(src, sw0, sh0, mirror){
+// viewAr: 미리보기 화면 비율. 정지 사진이 미리보기보다 넓게 찍혀도 화면에서 본 만큼만 잘라 씀
+function cropToCanvas(src, sw0, sh0, mirror, viewAr){
   const { pw: PW, ph: PH } = L(), ar = PW / PH;
-  let sw = sw0, sh = sw0 / ar;
-  if (sh > sh0) { sh = sh0; sw = sh0 * ar; }
+  let vw = sw0, vh = sh0;
+  if (viewAr) { if (vw / vh > viewAr) vw = vh * viewAr; else vh = vw / viewAr; }
+  let sw = vw, sh = vw / ar;
+  if (sh > vh) { sh = vh; sw = vh * ar; }
   const c = document.createElement('canvas'); c.width = PW; c.height = PH;
   const x = c.getContext('2d');
   if (mirror) { x.translate(PW, 0); x.scale(-1, 1); }
@@ -1018,10 +1027,106 @@ function cropToCanvas(src, sw0, sh0, mirror){
 }
 const grabFrame = () => { const v = $('#shootCam'); return cropToCanvas(v, v.videoWidth, v.videoHeight, S.facing === 'user'); };
 
-/* ================= 촬영 과정 2배속 영상 (드라이브에만 보관) ================= */
+/* ================= 흔들림 줄이기 ================= */
+const BURST_N = 6, BURST_MS = 400, PHOTO_WAIT = 1500;
+const smallCv = document.createElement('canvas'), smallX = smallCv.getContext('2d', { willReadFrequently: true });
+function grayOf(src, w, h){
+  smallCv.width = w; smallCv.height = h; smallX.drawImage(src, 0, 0, w, h);
+  const d = smallX.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  let sum = 0;
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) sum += g[i] = .299 * d[p] + .587 * d[p + 1] + .114 * d[p + 2];
+  return { g, mean: sum / g.length };
+}
+// 선명도 = 작은 흑백 이미지의 라플라시안 분산 (밝기 차이에 흔들리지 않게 평균 밝기로 나눔)
+function sharpness(c){
+  const k = 320 / Math.max(c.width, c.height), w = Math.round(c.width * k), h = Math.round(c.height * k);
+  const { g, mean } = grayOf(c, w, h);
+  let s = 0, s2 = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+    s += v; s2 += v * v; n++;
+  }
+  return (s2 / n - (s / n) ** 2) / ((mean + 8) ** 2);
+}
+// 0.4초 동안 6장을 찍어 가장 선명한 한 장만 남김
+async function burst(){
+  const t0 = performance.now();
+  let best = null, score = -1;
+  for (let i = 0; i < BURST_N; i++) {
+    const wait = t0 + i * BURST_MS / (BURST_N - 1) - performance.now();
+    if (wait > 0) await sleep(wait);
+    else if (i && performance.now() - t0 > BURST_MS * 1.5) break; // 느린 기기에서는 여기까지만
+    const c = grabFrame(), v = sharpness(c);
+    if (v > score) { best = c; score = v; }
+  }
+  return { c: best, score };
+}
+// 고화질 정지 사진 (ImageCapture 지원 기기만). 실패하거나 늦으면 null → 연속 캡처 사용
+const PHOTO = { ic: null, fails: 0 };
+function setupPhoto(track){
+  PHOTO.ic = null; PHOTO.fails = 0;
+  try { if (window.ImageCapture && ImageCapture.prototype.takePhoto) PHOTO.ic = new ImageCapture(track); } catch (e) {}
+}
+async function stillPhoto(burstDone){
+  const ic = PHOTO.ic;
+  if (!ic) return null;
+  const v = $('#shootCam'), vw = v.videoWidth, vh = v.videoHeight, mirror = S.facing === 'user';
+  try {
+    const blob = await Promise.race([ic.takePhoto(), sleep(PHOTO_WAIT).then(() => { throw new Error('timeout'); })]);
+    await burstDone; // 큰 사진을 푸는 동안 연속 캡처가 끊기지 않게 기다림
+    const bmp = await createImageBitmap(blob);
+    try {
+      if ((bmp.width >= bmp.height) !== (vw >= vh)) throw new Error('rotated'); // 옆으로 누운 사진은 쓰지 않음
+      const c = cropToCanvas(bmp, bmp.width, bmp.height, mirror, vw / vh);
+      if (PHOTO.ic === ic) PHOTO.fails = 0;
+      return { c, score: sharpness(c) };
+    } finally { bmp.close(); }
+  } catch (e) {
+    if (PHOTO.ic === ic && ++PHOTO.fails >= 2) PHOTO.ic = null; // 두 번 연속 안 되면 카메라를 다시 켤 때까지 연속 캡처만
+    return null;
+  }
+}
+// 노출 시간 짧게: 지원 기기만. 너무 어두워지면 조금 늘려 보고, 그래도 어두우면 자동으로 되돌림
+let expoRun = 0, expoManual = false;
+const setExpo = (track, o) => track.applyConstraints({ advanced: [o] });
+async function shortExposure(){
+  const run = ++expoRun;
+  let track, caps;
+  try {
+    track = S.stream.getVideoTracks()[0]; caps = track.getCapabilities();
+    if (!(caps.exposureMode || []).includes('manual') || !caps.exposureTime) return;
+  } catch (e) { return; }
+  const v = $('#shootCam'), light = () => grayOf(v, 32, 24).mean;
+  const canAuto = caps.exposureMode.includes('continuous');
+  try {
+    if (!canAuto) return; // 되돌릴 방법이 없으면 건드리지 않음
+    if (expoManual) { await setExpo(track, { exposureMode: 'continuous' }); expoManual = false; await sleep(500); }
+    if (run !== expoRun) return;
+    const now = track.getSettings(), base = light();
+    for (const want of [80, 160]) { // 단위 0.1ms → 1/125초, 1/60초
+      const time = Math.min(caps.exposureTime.max, Math.max(caps.exposureTime.min, want));
+      if (now.exposureTime && now.exposureTime <= time) break; // 이미 충분히 짧음
+      const o = { exposureMode: 'manual', exposureTime: time };
+      if (caps.iso && now.iso && now.exposureTime) o.iso = Math.min(caps.iso.max, Math.round(now.iso * now.exposureTime / time)); // 줄어든 빛만큼 감도 올리기
+      expoManual = true;
+      await setExpo(track, o); await sleep(350);
+      if (run !== expoRun) return;
+      if (light() >= base * .7) return;
+    }
+  } catch (e) {}
+  if (run === expoRun) autoExposure();
+}
+function autoExposure(){
+  expoRun++;
+  if (!expoManual || !S.stream) return;
+  expoManual = false;
+  setExpo(S.stream.getVideoTracks()[0], { exposureMode: 'continuous' }).catch(() => {});
+}
+
+/* ================= 촬영 과정 3배속 영상 (드라이브에만 보관) ================= */
 // 찍는 동안 카메라 화면 + 카운트다운 + 셔터 번쩍을 그려서, 시간을 절반으로 줄여 MP4로 만듦
 // (WebCodecs를 못 쓰는 브라우저에서는 조용히 건너뛰고 사진만 저장)
-const VIDEO_SPEED = 2, REC_FPS = 24;
+const VIDEO_SPEED = 3, REC_FPS = 10; // 실제로 1초에 10장 찍어서 3배속 → 영상은 초당 30장
 const REC = { on: false, enc: null, mux: null, cv: null, x: null, t0: 0, n: 0, timer: null, flashAt: -1e9 };
 async function recStart(){
   recCancel(); S.video = null;
@@ -1052,8 +1157,8 @@ function recFrame(){
   if (S.facing === 'user') { x.translate(W, 0); x.scale(-1, 1); }
   x.drawImage(v, (sw0 - sw) / 2, (sh0 - sh) / 2, sw, sh, 0, 0, W, H);
   x.restore();
-  // 셔터 번쩍 (0.5초 동안 하얗게 사라짐 → 2배속 영상에서는 0.25초)
-  const fa = 1 - (now - REC.flashAt) / 500;
+  // 셔터 번쩍 (0.75초 동안 하얗게 사라짐 → 3배속 영상에서는 0.25초)
+  const fa = 1 - (now - REC.flashAt) / 750;
   if (fa > 0) { x.save(); x.globalAlpha = Math.min(1, fa * 1.2); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.restore(); }
   try {
     const frame = new VideoFrame(cv, { timestamp: Math.round((now - REC.t0) * 1000 / VIDEO_SPEED), duration: Math.round(1e6 / REC_FPS / VIDEO_SPEED) });
@@ -1094,6 +1199,7 @@ $('#camRetry').onclick = async e => {
 async function startShoot(){
   const n = nShots();
   S.all = []; S.poses = pickPoses(n); S.running = true;
+  const run = S.run = (S.run || 0) + 1, alive = () => S.running && S.run === run;
   show('shoot'); sizeStage(); buildThumbs(); renderThumbs();
   $('#shotBtn').style.display = 'none';
   if (!S.camOK) await startCamera();
@@ -1104,26 +1210,33 @@ async function startShoot(){
   }
   $('#fileShot').style.display = 'none';
   await recStart();
+  shortExposure(); // 기다리지 않음 (준비 시간·카운트다운 동안 끝남)
   if (S.mode === 'auto') { $('#pose').textContent = `준비하세요! (${n}컷)`; await sleep(1500); }
   for (let i = 0; i < n; i++) {
-    if (!S.running) return;
+    if (!alive()) return;
     $('#pose').textContent = poseText(i);
-    if (S.mode === 'manual') { await waitTap(); if (!S.running) return; }
+    if (S.mode === 'manual') { await waitTap(); if (!alive()) return; }
+    const c = $('#count');
     for (let k = S.timer; k > 0; k--) {
-      const c = $('#count'); c.textContent = k; c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop');
+      c.textContent = k === 1 ? '멈춰요!' : k; c.classList.remove('pop', 'hold'); void c.offsetWidth; c.classList.add(k === 1 ? 'hold' : 'pop');
       beep(k === 1 ? 990 : 660); await sleep(1000);
-      if (!S.running) return;
+      if (!alive()) return;
     }
-    $('#count').textContent = '';
+    // 찰칵 소리를 듣고 움직이지 않게, 연속 캡처(0.4초)가 끝난 뒤에 소리와 번쩍임을 냄
+    const shooting = burst(), still = stillPhoto(shooting), shot = await shooting;
+    if (!alive()) return;
+    c.textContent = ''; c.classList.remove('hold');
     const f = $('#flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
-    shutter(); recFlash(); S.all.push(grabFrame()); renderThumbs();
-    await sleep(800);
+    shutter(); recFlash();
+    const [photo] = await Promise.all([still, sleep(800)]);
+    if (!alive()) return;
+    S.all.push(photo && photo.score >= shot.score ? photo.c : shot.c); renderThumbs(); // 정지 사진이 더 흐리면 연속 캡처 컷 사용
   }
   S.running = false;
   S.video = await recStop();
   afterShoot();
 }
-$('#shootBack').onclick = () => { S.running = false; recCancel(); doTap(); $('#count').textContent = ''; openReady(); };
+$('#shootBack').onclick = () => { S.running = false; autoExposure(); recCancel(); doTap(); $('#count').textContent = ''; openReady(); };
 $('#fileShot').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
@@ -1137,6 +1250,7 @@ $('#fileIn').onchange = async e => {
   } catch (err) { toast('사진을 불러오지 못했어요. 다시 찍어 주세요.'); }
 };
 function afterShoot(){
+  autoExposure();
   if (S.all.length > L().count) openPick();
   else { setShots(S.all.slice(0, L().count)); openDeco(); }
 }
@@ -1298,7 +1412,7 @@ syncFsBtn();
   startCamera();
 })();
 
-if (location.protocol === 'file:') window.__t = { S, compose, LAYOUTS, COLORS, openReady, openPicker, openDeco, setShots, show, startShoot };
+if (location.protocol === 'file:') window.__t = { S, compose, LAYOUTS, COLORS, openReady, openPicker, openDeco, setShots, show, startShoot, sharpness, burst, stillPhoto, shortExposure, PHOTO };
 }
 </script>
 </body>

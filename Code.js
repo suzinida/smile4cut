@@ -273,7 +273,7 @@ function savePhoto(base64, layout) {
   }
 }
 
-/* ---------- 촬영 과정 영상 (2배속 MP4, 드라이브에만 보관 · 공유 안 함) ---------- */
+/* ---------- 촬영 과정 영상 (3배속 MP4, 드라이브에만 보관 · 공유 안 함) ---------- */
 function saveVideo(base64, name, row) {
   name = String(name || '');
   row = Number(row);
